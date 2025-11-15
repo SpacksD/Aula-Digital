@@ -3,6 +3,9 @@ import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import bcrypt from "bcryptjs"
 import { z } from "zod"
+import { UserWhereInput } from "@/lib/types"
+import { ADMIN_ROLES } from "@/lib/constants"
+import { generateUniqueStudentCode } from "@/lib/utils"
 
 const userSchema = z.object({
   email: z.string().email(),
@@ -31,7 +34,7 @@ export async function GET(req: NextRequest) {
 
     const skip = (page - 1) * limit
 
-    const where: any = {}
+    const where: UserWhereInput = {}
 
     if (role) {
       where.role = role
@@ -89,7 +92,7 @@ export async function POST(req: NextRequest) {
   try {
     const session = await auth()
 
-    if (!session?.user || !["SUPER_ADMIN", "ADMIN", "DIRECTOR"].includes(session.user.role)) {
+    if (!session?.user || !ADMIN_ROLES.includes(session.user.role as any)) {
       return NextResponse.json({ error: "No autorizado" }, { status: 403 })
     }
 
@@ -113,52 +116,54 @@ export async function POST(req: NextRequest) {
       ? await bcrypt.hash(validatedData.password, 10)
       : await bcrypt.hash("changeme123", 10)
 
-    // Create user
-    const user = await prisma.user.create({
-      data: {
-        email: validatedData.email,
-        password: hashedPassword,
-        name: validatedData.name,
-        firstName: validatedData.firstName,
-        lastName: validatedData.lastName,
-        role: validatedData.role,
-        status: validatedData.status || "ACTIVE",
-        phone: validatedData.phone,
-      },
-      select: {
-        id: true,
-        email: true,
-        name: true,
-        firstName: true,
-        lastName: true,
-        role: true,
-        status: true,
-        phone: true,
-        createdAt: true,
-      },
-    })
-
-    // Create profile based on role
-    if (validatedData.role === "TEACHER") {
-      await prisma.teacher.create({
-        data: { userId: user.id },
-      })
-    } else if (validatedData.role === "STUDENT") {
-      const studentCode = `EST-${new Date().getFullYear()}-${String(
-        Math.floor(Math.random() * 10000)
-      ).padStart(4, "0")}`
-
-      await prisma.student.create({
+    // Create user and profile in transaction
+    const user = await prisma.$transaction(async (tx) => {
+      const newUser = await tx.user.create({
         data: {
-          userId: user.id,
-          studentCode,
+          email: validatedData.email,
+          password: hashedPassword,
+          name: validatedData.name,
+          firstName: validatedData.firstName,
+          lastName: validatedData.lastName,
+          role: validatedData.role,
+          status: validatedData.status || "ACTIVE",
+          phone: validatedData.phone,
+        },
+        select: {
+          id: true,
+          email: true,
+          name: true,
+          firstName: true,
+          lastName: true,
+          role: true,
+          status: true,
+          phone: true,
+          createdAt: true,
         },
       })
-    } else if (validatedData.role === "PARENT") {
-      await prisma.parent.create({
-        data: { userId: user.id },
-      })
-    }
+
+      // Create profile based on role
+      if (validatedData.role === "TEACHER") {
+        await tx.teacher.create({
+          data: { userId: newUser.id },
+        })
+      } else if (validatedData.role === "STUDENT") {
+        const studentCode = await generateUniqueStudentCode()
+
+        await tx.student.create({
+          data: {
+            userId: newUser.id,
+            studentCode,
+          },
+        })
+      } else if (validatedData.role === "PARENT") {
+        await tx.parent.create({
+          data: { userId: newUser.id },
+        })
+      }
+
+      return newUser
+    })
 
     return NextResponse.json(user, { status: 201 })
   } catch (error) {
