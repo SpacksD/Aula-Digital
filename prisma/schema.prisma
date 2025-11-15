@@ -1,0 +1,619 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// AUTENTICACIÓN Y USUARIOS
+// ============================================================================
+
+enum UserRole {
+  SUPER_ADMIN
+  ADMIN
+  DIRECTOR
+  TEACHER
+  STUDENT
+  PARENT
+  STAFF
+}
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+  PENDING
+}
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  emailVerified DateTime?
+  password      String
+  name          String
+  firstName     String?
+  lastName      String?
+  avatar        String?
+  phone         String?
+  role          UserRole  @default(STUDENT)
+  status        UserStatus @default(PENDING)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  // Relaciones
+  accounts      Account[]
+  sessions      Session[]
+  teacherProfile   Teacher?
+  studentProfile   Student?
+  parentProfile    Parent?
+  notifications    Notification[]
+  sentMessages     Message[] @relation("SentMessages")
+  receivedMessages Message[] @relation("ReceivedMessages")
+  createdCourses   Course[] @relation("CourseCreator")
+  createdTasks     Task[] @relation("TaskCreator")
+  submissions      Submission[]
+  grades           Grade[]
+  announcements    Announcement[]
+  forumPosts       ForumPost[]
+  forumReplies     ForumReply[]
+  attendance       Attendance[]
+
+  @@index([email])
+  @@index([role])
+  @@index([status])
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// ============================================================================
+// PERFILES ESPECÍFICOS
+// ============================================================================
+
+model Teacher {
+  id          String   @id @default(cuid())
+  userId      String   @unique
+  specialty   String?
+  bio         String?
+  hireDate    DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  courses     CourseTeacher[]
+  sections    Section[]
+
+  @@index([userId])
+}
+
+model Student {
+  id            String   @id @default(cuid())
+  userId        String   @unique
+  studentCode   String   @unique
+  enrollmentDate DateTime @default(now())
+  graduationDate DateTime?
+  gradeLevel    String?
+  academicStatus String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  enrollments   Enrollment[]
+  parents       StudentParent[]
+  attendance    Attendance[]
+  submissions   Submission[]
+  grades        Grade[]
+
+  @@index([userId])
+  @@index([studentCode])
+}
+
+model Parent {
+  id          String   @id @default(cuid())
+  userId      String   @unique
+  relationship String?
+  occupation  String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  students    StudentParent[]
+
+  @@index([userId])
+}
+
+model StudentParent {
+  id          String   @id @default(cuid())
+  studentId   String
+  parentId    String
+  isPrimary   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  student     Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  parent      Parent   @relation(fields: [parentId], references: [id], onDelete: Cascade)
+
+  @@unique([studentId, parentId])
+  @@index([studentId])
+  @@index([parentId])
+}
+
+// ============================================================================
+// CURSOS Y SECCIONES
+// ============================================================================
+
+enum CourseStatus {
+  DRAFT
+  ACTIVE
+  ARCHIVED
+  COMPLETED
+}
+
+model Course {
+  id          String   @id @default(cuid())
+  code        String   @unique
+  name        String
+  description String?
+  credits     Int?
+  status      CourseStatus @default(DRAFT)
+  color       String?
+  imageUrl    String?
+  createdBy   String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  creator     User     @relation("CourseCreator", fields: [createdBy], references: [id])
+  teachers    CourseTeacher[]
+  sections    Section[]
+  tasks       Task[]
+  resources   Resource[]
+  announcements Announcement[]
+  forums      Forum[]
+
+  @@index([code])
+  @@index([status])
+  @@index([createdBy])
+}
+
+model CourseTeacher {
+  id        String   @id @default(cuid())
+  courseId  String
+  teacherId String
+  isPrimary Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  course    Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  teacher   Teacher  @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+
+  @@unique([courseId, teacherId])
+  @@index([courseId])
+  @@index([teacherId])
+}
+
+model Section {
+  id          String   @id @default(cuid())
+  courseId    String
+  name        String
+  code        String   @unique
+  teacherId   String
+  academicYear String
+  semester    String
+  schedule    String?
+  room        String?
+  capacity    Int?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  course      Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  teacher     Teacher  @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  enrollments Enrollment[]
+  attendance  Attendance[]
+
+  @@index([courseId])
+  @@index([teacherId])
+  @@index([code])
+}
+
+model Enrollment {
+  id          String   @id @default(cuid())
+  studentId   String
+  sectionId   String
+  status      String   @default("active")
+  enrolledAt  DateTime @default(now())
+  completedAt DateTime?
+  finalGrade  Float?
+
+  student     Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  section     Section  @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+
+  @@unique([studentId, sectionId])
+  @@index([studentId])
+  @@index([sectionId])
+}
+
+// ============================================================================
+// TAREAS Y EVALUACIONES
+// ============================================================================
+
+enum TaskType {
+  ASSIGNMENT
+  EXAM
+  QUIZ
+  PROJECT
+  HOMEWORK
+  LAB
+}
+
+enum TaskStatus {
+  DRAFT
+  PUBLISHED
+  CLOSED
+}
+
+model Task {
+  id          String   @id @default(cuid())
+  courseId    String
+  title       String
+  description String?
+  type        TaskType
+  status      TaskStatus @default(DRAFT)
+  points      Float    @default(100)
+  dueDate     DateTime?
+  availableFrom DateTime?
+  availableUntil DateTime?
+  allowLateSubmission Boolean @default(false)
+  attachments String[]
+  createdBy   String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  course      Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  creator     User     @relation("TaskCreator", fields: [createdBy], references: [id])
+  submissions Submission[]
+
+  @@index([courseId])
+  @@index([status])
+  @@index([dueDate])
+}
+
+enum SubmissionStatus {
+  DRAFT
+  SUBMITTED
+  GRADED
+  RETURNED
+  LATE
+}
+
+model Submission {
+  id          String   @id @default(cuid())
+  taskId      String
+  studentId   String
+  userId      String
+  status      SubmissionStatus @default(DRAFT)
+  content     String?
+  attachments String[]
+  submittedAt DateTime?
+  gradedAt    DateTime?
+  feedback    String?
+  score       Float?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  task        Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  student     Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  grade       Grade?
+
+  @@unique([taskId, studentId])
+  @@index([taskId])
+  @@index([studentId])
+  @@index([status])
+}
+
+// ============================================================================
+// CALIFICACIONES
+// ============================================================================
+
+model Grade {
+  id          String   @id @default(cuid())
+  studentId   String
+  submissionId String? @unique
+  courseId    String?
+  category    String?
+  title       String
+  score       Float
+  maxScore    Float
+  percentage  Float?
+  letterGrade String?
+  comments    String?
+  gradedBy    String
+  gradedAt    DateTime @default(now())
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  student     Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  submission  Submission? @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  grader      User     @relation(fields: [gradedBy], references: [id])
+
+  @@index([studentId])
+  @@index([courseId])
+  @@index([gradedAt])
+}
+
+// ============================================================================
+// ASISTENCIA
+// ============================================================================
+
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+  LATE
+  EXCUSED
+}
+
+model Attendance {
+  id          String   @id @default(cuid())
+  studentId   String
+  sectionId   String
+  userId      String
+  date        DateTime
+  status      AttendanceStatus
+  notes       String?
+  markedBy    String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  student     Student  @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  section     Section  @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([studentId, sectionId, date])
+  @@index([studentId])
+  @@index([sectionId])
+  @@index([date])
+}
+
+// ============================================================================
+// RECURSOS Y BIBLIOTECA DIGITAL
+// ============================================================================
+
+enum ResourceType {
+  DOCUMENT
+  VIDEO
+  AUDIO
+  IMAGE
+  LINK
+  PRESENTATION
+  SPREADSHEET
+  OTHER
+}
+
+model Resource {
+  id          String   @id @default(cuid())
+  courseId    String?
+  title       String
+  description String?
+  type        ResourceType
+  url         String
+  fileSize    Int?
+  mimeType    String?
+  isPublic    Boolean  @default(false)
+  downloads   Int      @default(0)
+  uploadedBy  String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  course      Course?  @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@index([courseId])
+  @@index([type])
+}
+
+// ============================================================================
+// COMUNICACIÓN
+// ============================================================================
+
+model Message {
+  id          String   @id @default(cuid())
+  subject     String?
+  content     String
+  senderId    String
+  receiverId  String
+  isRead      Boolean  @default(false)
+  readAt      DateTime?
+  attachments String[]
+  createdAt   DateTime @default(now())
+
+  sender      User     @relation("SentMessages", fields: [senderId], references: [id], onDelete: Cascade)
+  receiver    User     @relation("ReceivedMessages", fields: [receiverId], references: [id], onDelete: Cascade)
+
+  @@index([senderId])
+  @@index([receiverId])
+  @@index([isRead])
+}
+
+enum NotificationType {
+  TASK_ASSIGNED
+  TASK_GRADED
+  MESSAGE_RECEIVED
+  ANNOUNCEMENT
+  ATTENDANCE_MARKED
+  COURSE_UPDATE
+  SYSTEM
+}
+
+model Notification {
+  id          String   @id @default(cuid())
+  userId      String
+  type        NotificationType
+  title       String
+  message     String
+  link        String?
+  isRead      Boolean  @default(false)
+  readAt      DateTime?
+  createdAt   DateTime @default(now())
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([isRead])
+  @@index([createdAt])
+}
+
+model Announcement {
+  id          String   @id @default(cuid())
+  courseId    String?
+  title       String
+  content     String
+  isPinned    Boolean  @default(false)
+  publishedBy String
+  publishedAt DateTime @default(now())
+  expiresAt   DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  course      Course?  @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  publisher   User     @relation(fields: [publishedBy], references: [id])
+
+  @@index([courseId])
+  @@index([publishedAt])
+}
+
+// ============================================================================
+// FOROS Y DISCUSIONES
+// ============================================================================
+
+model Forum {
+  id          String   @id @default(cuid())
+  courseId    String
+  title       String
+  description String?
+  isLocked    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  course      Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  posts       ForumPost[]
+
+  @@index([courseId])
+}
+
+model ForumPost {
+  id          String   @id @default(cuid())
+  forumId     String
+  title       String
+  content     String
+  authorId    String
+  isPinned    Boolean  @default(false)
+  isLocked    Boolean  @default(false)
+  views       Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  forum       Forum    @relation(fields: [forumId], references: [id], onDelete: Cascade)
+  author      User     @relation(fields: [authorId], references: [id])
+  replies     ForumReply[]
+
+  @@index([forumId])
+  @@index([authorId])
+}
+
+model ForumReply {
+  id          String   @id @default(cuid())
+  postId      String
+  content     String
+  authorId    String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  post        ForumPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  author      User      @relation(fields: [authorId], references: [id])
+
+  @@index([postId])
+  @@index([authorId])
+}
+
+// ============================================================================
+// CONFIGURACIÓN Y SISTEMA
+// ============================================================================
+
+model SystemSettings {
+  id          String   @id @default(cuid())
+  key         String   @unique
+  value       String
+  description String?
+  updatedAt   DateTime @updatedAt
+
+  @@index([key])
+}
+
+model AcademicPeriod {
+  id          String   @id @default(cuid())
+  name        String
+  year        Int
+  semester    String
+  startDate   DateTime
+  endDate     DateTime
+  isActive    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([isActive])
+  @@index([year])
+}
+
+model ActivityLog {
+  id          String   @id @default(cuid())
+  userId      String?
+  action      String
+  entity      String
+  entityId    String?
+  details     String?
+  ipAddress   String?
+  userAgent   String?
+  createdAt   DateTime @default(now())
+
+  @@index([userId])
+  @@index([entity])
+  @@index([createdAt])
+}
